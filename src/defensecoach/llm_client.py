@@ -1,11 +1,15 @@
 import json
-import logging
 import time
 from dataclasses import dataclass, field
 
 import openai
 
-log = logging.getLogger("defensecoach.llm")
+from .config import BASE_URLS
+
+TIMEOUT = 60
+MAX_RETRIES = 2
+TEMPORARY_ERRORS = (openai.APITimeoutError, openai.APIConnectionError,
+                    openai.RateLimitError, openai.InternalServerError)
 
 
 @dataclass
@@ -25,62 +29,35 @@ class LLMError(Exception):
     pass
 
 
-class LLMUnavailableError(LLMError):
-    pass
-
-
-class LLMRequestError(LLMError):
-    pass
-
-
-TEMPORARY_ERRORS = (openai.APITimeoutError, openai.APIConnectionError,
-                    openai.RateLimitError, openai.InternalServerError)
-PERMANENT_ERRORS = (openai.AuthenticationError, openai.PermissionDeniedError,
-                    openai.NotFoundError, openai.BadRequestError)
-
-
-class OpenAICompatibleClient:
+class OpenAIClient:
     def __init__(self, settings, sdk=None, sleep=time.sleep):
-        self.settings = settings
+        self.model = settings.model
         self.sleep = sleep
         if sdk is None:
-            sdk = openai.OpenAI(api_key=settings.api_key, base_url=settings.base_url,
-                                timeout=settings.timeout, max_retries=0)
+            sdk = openai.OpenAI(api_key=settings.api_key, base_url=BASE_URLS[settings.provider],
+                                timeout=TIMEOUT, max_retries=0)
         self.sdk = sdk
 
     def complete(self, messages, tools=None, json_mode=False):
-        request = {"model": self.settings.model, "messages": messages}
+        request = {"model": self.model, "messages": messages}
         if tools:
             request["tools"] = tools
             request["tool_choice"] = "auto"
         if json_mode:
             request["response_format"] = {"type": "json_object"}
 
-        attempts = self.settings.max_retries + 1
-        for attempt in range(1, attempts + 1):
+        for attempt in range(1, MAX_RETRIES + 2):
             try:
                 raw = self.sdk.chat.completions.create(**request)
                 return parse_response(raw)
-            except PERMANENT_ERRORS as e:
-                log.error("LLM error: %s", type(e).__name__)
-                raise LLMRequestError(permanent_error_message(e))
-            except TEMPORARY_ERRORS as e:
-                log.warning("LLM attempt %d/%d failed: %s", attempt, attempts, type(e).__name__)
-                if attempt == attempts:
-                    raise LLMUnavailableError(
-                        f"The model service is not responding right now ({type(e).__name__}). "
-                        "Try again in a minute.")
-                self.sleep(2 ** (attempt - 1))
-
-
-def permanent_error_message(e):
-    if isinstance(e, openai.AuthenticationError):
-        return "The API key was rejected. Check LLM_API_KEY in .env."
-    if isinstance(e, openai.NotFoundError):
-        return "Model not found. Check LLM_MODEL in .env."
-    if isinstance(e, openai.PermissionDeniedError):
-        return "Access denied by the provider (region or account restriction)."
-    return f"The provider rejected the request: {type(e).__name__}."
+            except TEMPORARY_ERRORS:
+                if attempt == MAX_RETRIES + 1:
+                    raise LLMError("The model service is not responding right now. Try again in a minute.")
+                self.sleep(attempt)
+            except openai.AuthenticationError:
+                raise LLMError("The API key was rejected. Check LLM_API_KEY in .env.")
+            except openai.APIError as e:
+                raise LLMError(f"The provider rejected the request ({type(e).__name__}). Check LLM_MODEL in .env.")
 
 
 def parse_response(raw):
@@ -123,4 +100,4 @@ class MockClient:
 def make_client(settings):
     if settings.provider == "mock":
         return MockClient()
-    return OpenAICompatibleClient(settings)
+    return OpenAIClient(settings)
