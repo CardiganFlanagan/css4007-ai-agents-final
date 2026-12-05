@@ -23,7 +23,7 @@ What was removed during the simplification, and why:
 
 ## Important Commits
 
-- Commit hash: <hash>
+- Commit hash: 0980652 <hash>
 - Description: Grading inside the session, weak topics, session report, simplified code
 - Link: https://github.com/CardiganFlanagan/css4007-ai-agents-final/commit/<hash>
 
