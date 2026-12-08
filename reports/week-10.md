@@ -8,9 +8,9 @@
 
 ## Important Commits
 
-- Commit hash: <proposal commit hash>
+- Commit hash: c33af2f
 - Description: Add project proposal: DefenseCoach (C level)
-- Link: https://github.com/<username>/css4007-ai-agents-final/commit/<proposal commit hash>
+- Link: https://github.com/CardiganFlanagan/css4007-ai-agents-final/commit/c33af2f
 
 ## Current Functionality
 

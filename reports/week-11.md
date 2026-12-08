@@ -12,9 +12,9 @@
 
 ## Important Commits
 
-- Commit hash: abc1234
+- Commit hash: 078b916
 - Description: LLM client for OpenAI/Gemini/Groq, CLI with first working request, 18 tests, setup docs and reports
-- Link: https://github.com/CardiganFlanagan/css4007-ai-agents-final/commit/abc1234
+- Link: https://github.com/CardiganFlanagan/css4007-ai-agents-final/commit/078b916
 
 ## Current Functionality
 
