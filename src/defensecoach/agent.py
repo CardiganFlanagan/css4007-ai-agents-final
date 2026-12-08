@@ -13,6 +13,7 @@ from .tools import (GradeAnswerArgs, ToolError, execute, load_progress, read_fil
 MAX_STEPS = 8
 MAX_INPUT_CHARS = 4000
 MAX_WEAK_TOPICS = 5
+MAX_TEST_RUNS = 3
 
 
 class InputError(ValueError):
@@ -48,6 +49,8 @@ class Agent:
         self.results = []
         self.last_answer = ""
         self.asked_question = False
+        self.graded = False
+        self.test_runs = 0
 
         prompt = AGENT_PROMPT
         topics = weak_topics(load_progress(repo))
@@ -57,9 +60,19 @@ class Agent:
 
     def ask(self, user_text):
         user_text = check_input(user_text)
-        self.last_answer = user_text
+        history_size = len(self.messages)
         self.messages.append({"role": "user", "content": user_text})
+        self.last_answer = user_text
+        self.graded = False
+        try:
+            return self.loop()
+        except Exception:
+            # Undo the unfinished turn. Otherwise the history could keep a tool call without its result,
+            # and the API would reject every next request of the session.
+            del self.messages[history_size:]
+            raise
 
+    def loop(self):
         for step in range(1, self.max_steps + 1):
             response = self.client.complete(self.messages, tools=self.tools)
 
@@ -70,10 +83,7 @@ class Agent:
 
             self.messages.append(assistant_message(response))
             for call in response.tool_calls:
-                if call.name == "grade_answer":
-                    result = self.grade(call.arguments)
-                else:
-                    result = execute(self.repo, call.name, call.arguments)
+                result = self.run_tool(call)
                 self.used_tools.append(call.name)
                 self.log(step, call, result)
                 self.messages.append({"role": "tool", "tool_call_id": call.id,
@@ -83,9 +93,23 @@ class Agent:
         self.messages.append({"role": "assistant", "content": stop_text})
         return stop_text
 
+    def run_tool(self, call):
+        if call.error:
+            return {"ok": False, "error": call.error}
+        if call.name == "grade_answer":
+            return self.grade(call.arguments)
+        if call.name == "run_tests":
+            if self.test_runs >= MAX_TEST_RUNS:
+                return {"ok": False, "error": f"Tests were already run {MAX_TEST_RUNS} times in this session. "
+                                              "Use an earlier result."}
+            self.test_runs += 1
+        return execute(self.repo, call.name, call.arguments)
+
     def grade(self, args):
         if not self.asked_question:
             return {"ok": False, "error": "No question was asked yet, so there is no answer to grade."}
+        if self.graded:
+            return {"ok": False, "error": "The student's last message is already graded. Wait for a new answer."}
         try:
             a = GradeAnswerArgs.model_validate(args)
             piece = read_file(self.repo, a.path, a.start_line, a.end_line)
@@ -95,6 +119,7 @@ class Agent:
         except (ToolError, EvaluationError) as e:
             return {"ok": False, "error": str(e)}
 
+        self.graded = True
         save_progress(self.repo, a.topic, verdict.verdict, "; ".join(verdict.missing_points)[:300])
         self.results.append({"topic": a.topic, "verdict": verdict.verdict, "missing": verdict.missing_points,
                              "path": piece["path"], "start_line": verdict.start_line, "end_line": verdict.end_line})

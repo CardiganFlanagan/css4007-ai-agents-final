@@ -66,11 +66,13 @@ def test_tool_call_is_parsed_and_model_chooses():
     assert sdk.requests[0]["tool_choice"] == "auto"
 
 
-def test_broken_tool_arguments_and_empty_answer():
-    bad_call = SimpleNamespace(id="c1", function=SimpleNamespace(name="read_file", arguments="{not json"))
-    client, _, _ = client_with(completion(None, [bad_call]), completion("   "))
-    with pytest.raises(LLMError, match="invalid JSON"):
-        client.complete([{"role": "user", "content": "x"}])
+def test_broken_tool_arguments_become_tool_errors_and_empty_answer_fails():
+    bad_json = SimpleNamespace(id="c1", function=SimpleNamespace(name="read_file", arguments="{not json"))
+    not_object = SimpleNamespace(id="c2", function=SimpleNamespace(name="read_file", arguments="[1, 2]"))
+    client, _, _ = client_with(completion(None, [bad_json, not_object]), completion("   "))
+    first, second = client.complete([{"role": "user", "content": "x"}]).tool_calls
+    assert first.arguments == {} and first.error.startswith("Arguments were not valid JSON")
+    assert second.arguments == {} and second.error == "Arguments must be a JSON object."
     with pytest.raises(LLMError, match="neither text nor a tool call"):
         client.complete([{"role": "user", "content": "x"}])
 
@@ -96,6 +98,18 @@ def test_bad_key_is_not_retried():
     with pytest.raises(LLMError, match="API key was rejected"):
         client.complete([{"role": "user", "content": "x"}])
     assert len(sdk.requests) == 1
+
+
+def test_unknown_model_and_rejected_request_messages():
+    missing = openai.NotFoundError("no such model", response=httpx.Response(404, request=REQ), body=None)
+    too_long = openai.BadRequestError("maximum context length exceeded",
+                                      response=httpx.Response(400, request=REQ), body=None)
+    client, sdk, _ = client_with(missing, too_long)
+    with pytest.raises(LLMError, match="Model 'test-model' was not found"):
+        client.complete([{"role": "user", "content": "x"}])
+    with pytest.raises(LLMError, match="BadRequestError: maximum context length exceeded"):
+        client.complete([{"role": "user", "content": "x"}])
+    assert len(sdk.requests) == 2
 
 
 def test_mock_client_keeps_a_copy_of_messages():

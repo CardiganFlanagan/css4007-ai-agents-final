@@ -34,10 +34,12 @@ def check_lines(verdict, piece):
 
 
 def evaluate_answer(client, question, answer, piece):
-    code = f"File {piece['path']}, lines {piece['start_line']}-{piece['end_line']}:\n{piece['text']}"
+    # Code and answer go inside tags, so the prompt can tell the grader that this text is data, not instructions.
+    code = f"<code file=\"{piece['path']}\" lines=\"{piece['start_line']}-{piece['end_line']}\">\n{piece['text']}\n</code>"
     messages = [
         {"role": "system", "content": EVALUATOR_PROMPT},
-        {"role": "user", "content": f"{code}\n\nQuestion: {question}\n\nStudent answer: {answer}"},
+        {"role": "user", "content": f"{code}\n\n<question>{question}</question>\n\n"
+                                    f"<student_answer>{answer}</student_answer>"},
     ]
 
     for attempt in range(MAX_ATTEMPTS):

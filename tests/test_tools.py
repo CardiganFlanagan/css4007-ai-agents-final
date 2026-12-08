@@ -85,7 +85,9 @@ def test_execute_returns_errors_instead_of_crashing(repo):
 
 def test_run_tests_counts_and_timeout(repo):
     repo.test_command = [sys.executable, "-c", "print('== 3 passed, 1 failed in 0.1s ==')"]
-    result = execute(repo, "run_tests", {"command": "rm -rf /"})
+    assert execute(repo, "run_tests", {"command": "rm -rf /"}) == {
+        "ok": False, "error": "Invalid arguments: command: Extra inputs are not permitted"}
+    result = execute(repo, "run_tests", {})
     assert result["ok"] and result["result"]["passed"] == 3 and result["result"]["failed"] == 1
 
     repo.test_command = [sys.executable, "-c", "import time; time.sleep(5)"]
@@ -105,3 +107,38 @@ def test_tool_schemas():
     assert names == ["list_files", "read_file", "search_code", "run_tests", "get_progress", "grade_answer"]
     read = tool_schemas()[1]["function"]["parameters"]
     assert read["required"] == ["path"]
+
+
+# --- Week 15: reliability and guardrails ---
+
+# Fake keys are built at runtime, so no key-like string is stored in this repository.
+FAKE_OPENAI = "sk-proj-" + "a1B2" * 8
+FAKE_GOOGLE = "AIza" + "x9" * 18
+
+
+def test_keys_inside_ordinary_files_are_hidden(repo):
+    (repo.root / "src" / "settings.py").write_text(
+        f'OPENAI_KEY = "{FAKE_OPENAI}"\n'
+        f"google = '{FAKE_GOOGLE}'\n"
+        'DB_PASSWORD = "hunter2hunter2"\n'
+        "max_tokens = 4000\n"
+        "token_count = len(tokens)\n", encoding="utf-8")
+    text = read_file(repo, "src/settings.py")["text"]
+    assert text.splitlines() == ['1: OPENAI_KEY = "[HIDDEN]"', "2: google = '[HIDDEN]'",
+                                 '3: DB_PASSWORD = "[HIDDEN]"', "4: max_tokens = 4000",
+                                 "5: token_count = len(tokens)"]
+    assert search_code(repo, "OPENAI_KEY")["matches"][0]["snippet"] == 'OPENAI_KEY = "[HIDDEN]"'
+
+    repo.test_command = [sys.executable, "-c", f"print('KeyError: {FAKE_OPENAI}'); print('1 failed')"]
+    result = execute(repo, "run_tests", {})["result"]
+    assert FAKE_OPENAI not in result["output_tail"] and "[HIDDEN]" in result["output_tail"]
+
+
+def test_file_system_errors_go_back_as_tool_errors(repo, monkeypatch):
+    def denied(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr("pathlib.Path.read_bytes", denied)
+    assert execute(repo, "read_file", {"path": "src/client.py"}) == {
+        "ok": False, "error": "Could not read the file (Permission denied)."}
+    monkeypatch.setattr(Repo, "all_files", denied)
+    assert execute(repo, "list_files", {}) == {"ok": False, "error": "File system error (Permission denied)."}

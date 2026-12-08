@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 HIDDEN_FOLDERS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", "logs", "progress", "sessions"}
 SECRET_FILES = [".env", ".env.*", "*.pem", "*.key", "id_rsa*", "*.p12", "secrets.*"]
@@ -13,10 +13,21 @@ MAX_FILES = 200
 MAX_LINES = 300
 MAX_FILE_SIZE = 1_000_000
 TEST_TIMEOUT = 120
+VERDICTS = ("correct", "partial", "incorrect")
+
+# Keys written inside ordinary files: OpenAI/Anthropic, Google, Groq, GitHub, AWS.
+API_KEY = re.compile(r"\b(sk-[\w-]{20,}|AIza[\w-]{30,}|gsk_\w{20,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16})")
+# api_key = "...", PASSWORD: '...', token="..."
+SECRET_VALUE = re.compile(r"(?i)(\w*(?:api_?key|secret|password|passwd|token)\w*\s*[:=]\s*)([\"'])[^\"'\s]{8,}\2")
 
 
 class ToolError(Exception):
     pass
+
+
+def hide_secrets(text):
+    text = API_KEY.sub("[HIDDEN]", text)
+    return SECRET_VALUE.sub(r"\1\2[HIDDEN]\2", text)
 
 
 def is_secret(filename):
@@ -70,13 +81,16 @@ class Repo:
 
 
 def read_text(path):
-    if path.stat().st_size > MAX_FILE_SIZE:
-        raise ToolError("File is too large to read.")
-    data = path.read_bytes()
+    try:
+        if path.stat().st_size > MAX_FILE_SIZE:
+            raise ToolError("File is too large to read.")
+        data = path.read_bytes()
+    except OSError as e:
+        raise ToolError(f"Could not read the file ({e.strerror}).")
     if b"\x00" in data[:4096]:
         raise ToolError("This is a binary file, not source code.")
     try:
-        return data.decode("utf-8")
+        return hide_secrets(data.decode("utf-8"))
     except UnicodeDecodeError:
         raise ToolError("File is not valid UTF-8 text.")
 
@@ -131,7 +145,7 @@ def run_tests(repo):
     except FileNotFoundError:
         raise ToolError("Test command not found.")
 
-    output = done.stdout + done.stderr
+    output = hide_secrets(done.stdout + done.stderr)
     passed = re.search(r"(\d+) passed", output)
     failed = re.search(r"(\d+) failed", output)
     return {"exit_code": done.returncode,
@@ -141,12 +155,16 @@ def run_tests(repo):
 
 
 def load_progress(repo):
-    if not repo.progress_file.is_file():
-        return {}
     try:
-        return json.loads(repo.progress_file.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
+        data = json.loads(repo.progress_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # missing file, broken JSON, not UTF-8
         return {}
+    if not isinstance(data, dict):
+        return {}
+    # Skip broken entries (e.g. after editing the file by hand) instead of crashing later.
+    return {topic: entry for topic, entry in data.items()
+            if isinstance(entry, dict) and entry.get("last_verdict") in VERDICTS
+            and isinstance(entry.get("attempts"), int)}
 
 
 def save_progress(repo, topic, verdict, note=""):
@@ -157,27 +175,32 @@ def save_progress(repo, topic, verdict, note=""):
     repo.progress_file.write_text(json.dumps(progress, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-class ListFilesArgs(BaseModel):
+class Args(BaseModel):
+    # Unknown arguments are an error, not silently ignored: run_tests(command="rm -rf /") is refused.
+    model_config = ConfigDict(extra="forbid")
+
+
+class ListFilesArgs(Args):
     subdir: str = Field(".", description="Folder relative to the repository root")
     pattern: str = Field("*", description="File name pattern, e.g. *.py")
 
 
-class ReadFileArgs(BaseModel):
+class ReadFileArgs(Args):
     path: str = Field(min_length=1, description="File path relative to the repository root")
     start_line: int = Field(1, ge=1)
     end_line: int | None = Field(None, ge=1)
 
 
-class SearchCodeArgs(BaseModel):
+class SearchCodeArgs(Args):
     query: str = Field(min_length=2, max_length=100, description="Text to find, case-insensitive")
     max_results: int = Field(20, ge=1, le=50)
 
 
-class NoArgs(BaseModel):
+class NoArgs(Args):
     pass
 
 
-class GradeAnswerArgs(BaseModel):
+class GradeAnswerArgs(Args):
     topic: str = Field(min_length=2, max_length=80, description="Short topic name, e.g. 'timeout handling'")
     question: str = Field(min_length=5, max_length=500, description="The question you asked the student")
     path: str = Field(min_length=1, description="File the question is about")
@@ -226,8 +249,10 @@ def execute(repo, name, args):
             a = SearchCodeArgs.model_validate(args)
             result = search_code(repo, a.query, a.max_results)
         elif name == "run_tests":
+            NoArgs.model_validate(args)
             result = run_tests(repo)
         elif name == "get_progress":
+            NoArgs.model_validate(args)
             result = load_progress(repo)
         else:
             return {"ok": False, "error": f"Unknown tool '{name}'."}
@@ -235,4 +260,6 @@ def execute(repo, name, args):
         return {"ok": False, "error": "Invalid arguments: " + short_error(e)}
     except ToolError as e:
         return {"ok": False, "error": str(e)}
+    except OSError as e:
+        return {"ok": False, "error": f"File system error ({e.strerror})."}
     return {"ok": True, "result": result}

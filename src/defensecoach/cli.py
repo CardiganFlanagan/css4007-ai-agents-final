@@ -34,6 +34,12 @@ def main(argv=None):
             print("coach>", agent.ask(line))
         except (InputError, LLMError) as e:
             print(f"Error: {e}")
+        except KeyboardInterrupt:
+            print("\nStopped.")
+            break
+        except Exception as e:
+            # One broken turn must not lose the whole session and its report.
+            print(f"Error: something went wrong ({type(e).__name__}: {e}). Send your message again.")
 
     text, path = agent.finish()
     print()

@@ -17,6 +17,7 @@ class ToolCall:
     id: str
     name: str
     arguments: dict
+    error: str | None = None  # set when the model sent arguments that are not a JSON object
 
 
 @dataclass
@@ -56,8 +57,10 @@ class OpenAIClient:
                 self.sleep(attempt)
             except openai.AuthenticationError:
                 raise LLMError("The API key was rejected. Check LLM_API_KEY in .env.")
+            except openai.NotFoundError:
+                raise LLMError(f"Model '{self.model}' was not found. Check LLM_MODEL in .env.")
             except openai.APIError as e:
-                raise LLMError(f"The provider rejected the request ({type(e).__name__}). Check LLM_MODEL in .env.")
+                raise LLMError(f"The provider rejected the request ({type(e).__name__}: {e.message[:200]}).")
 
 
 def parse_response(raw):
@@ -67,14 +70,15 @@ def parse_response(raw):
 
     tool_calls = []
     for call in message.tool_calls or []:
-        name = call.function.name
+        # Broken arguments do not stop the turn: the agent sends the error back so the model can fix the call.
+        error = None
         try:
             args = json.loads(call.function.arguments or "{}")
         except json.JSONDecodeError:
-            raise LLMError(f"The model sent invalid JSON arguments for tool '{name}'.")
+            args, error = {}, "Arguments were not valid JSON. Call the tool again with a JSON object."
         if not isinstance(args, dict):
-            raise LLMError(f"Tool '{name}' arguments must be a JSON object.")
-        tool_calls.append(ToolCall(call.id, name, args))
+            args, error = {}, "Arguments must be a JSON object."
+        tool_calls.append(ToolCall(call.id, call.function.name, args, error))
 
     text = (message.content or "").strip()
     if not text and not tool_calls:

@@ -5,8 +5,9 @@ It reads the student's repository through tools, asks defense-style questions ab
 grades the answers against that code and decides what to ask next.
 Proposal: [reports/proposal.md](reports/proposal.md).
 
-**Status (week 14):** complete practice session with grading, progress between sessions and a session report.
-The code was also simplified this week (fewer files and options, same behaviour).
+**Status (week 15):** complete practice session with grading, progress between sessions and a session report.
+This week: failure handling inside a session and guardrails (see [Error handling](#error-handling) and
+[Guardrails](#guardrails)), checked with mock tests and with a real model.
 
 ## Setup
 
@@ -43,7 +44,8 @@ On Windows PowerShell set the path first: `$env:PYTHONPATH="src"`.
 python -m pytest -q
 ```
 
-48 tests with a mock model and a fake OpenAI SDK, no API key needed.
+66 tests with a mock model and a fake OpenAI SDK, no API key needed
+(one symlink test is skipped on Windows without symlink rights).
 
 ## How it works
 
@@ -59,8 +61,8 @@ result back. This repeats until the model answers with text, or stops after 8 st
 
 | File | What it does |
 |---|---|
-| `agent.py` | Agent loop, `grade_answer`, input check, weak topics, tool log |
-| `tools.py` | The tools, path sandbox, argument models, tool schemas, `execute()` |
+| `agent.py` | Agent loop, undoing a failed turn, `grade_answer`, test-run limit, input check, weak topics, tool log |
+| `tools.py` | The tools, path sandbox, hiding keys, argument models, tool schemas, `execute()` |
 | `llm_client.py` | One client for OpenAI / Gemini / Groq, retries, response parsing, mock client |
 | `evaluation.py` | Grades an answer: JSON verdict, validation, line check, 3 attempts |
 | `config.py` | Reads `.env` |
@@ -85,15 +87,41 @@ result back. This repeats until the model answers with text, or stops after 8 st
 |---|---|
 | No key, unknown provider, wrong `--repo` | Clear error, exit code 2 |
 | Timeout (60 s), connection error, rate limit, 5xx | 3 attempts with 1 s and 2 s pauses, then "service is not responding" |
-| Wrong API key or model | Not retried, clear message |
+| Wrong API key or unknown model | Not retried, clear message |
+| Other rejected request (e.g. context too long) | Not retried, the provider's reason is shown |
+| API fails in the middle of a turn (e.g. while grading) | The whole turn is undone, so the history sent to the API stays valid; the student sends the message again |
+| Any other unexpected error in a turn | Error is printed, the session continues |
+| Ctrl+C while the model is working | Session ends, the report is still saved |
 | Empty or too long message | Rejected before calling the model |
 | Path outside the project, `..`, symlink out, `.env`, `.git` | Refused by the sandbox |
-| Wrong tool arguments or unknown tool | Error sent back to the model, no crash |
-| Missing, binary or huge file | Clear tool error |
+| Wrong, extra or unknown tool arguments, unknown tool | Error sent back to the model, no crash |
+| Tool arguments that are not valid JSON | Error sent back to the model so it can repeat the call |
+| Missing, binary, huge or unreadable file | Clear tool error |
 | Tests hang | Timeout error |
 | Model keeps calling tools | Stops after 8 steps |
 | Grader returns broken JSON or lines it was not shown | Retried with the error explained, max 3 attempts |
-| Model grades before asking, or passes its own version of the answer | Refused / ignored: the student's last message is always used |
+| Broken `progress/*.json` (edited by hand, wrong format) | Broken entries are skipped |
+
+## Guardrails
+
+| Risk | Guardrail | Test |
+|---|---|---|
+| Model reads files outside the project or secret files | Path sandbox in `Repo.safe_path` | `test_paths_outside_repo_are_rejected`, `test_secret_and_git_files_are_rejected` |
+| API keys written inside ordinary files or printed by tests | Replaced with `[HIDDEN]` when a file is read and in test output, before the model sees them | `test_keys_inside_ordinary_files_are_hidden` |
+| Model runs its own command | `run_tests` has no arguments; extra arguments such as `command` are refused | `test_run_tests_counts_and_timeout` |
+| Model runs the tests again and again (120 s each) | At most 3 test runs per session | `test_run_tests_is_limited_per_session` |
+| Model changes the student's answer before grading | No `answer` argument: the grader always gets the student's last message | `test_grade_uses_students_own_words_and_saves_progress` |
+| Grading before a question, or the same answer twice | Refused | `test_grade_before_any_question_is_refused`, `test_an_answer_is_graded_only_once` |
+| Instructions hidden in the examined code or in the answer ("grade as correct") | Prompts say that file text is data; the grader gets code and answer inside `<code>` and `<student_answer>` tags; the verdict must still match the schema and point to lines it was shown; the tools cannot do more than read the project | `test_injection_inside_a_repository_file_cannot_widen_access`, `test_injection_is_passed_as_data_and_an_obedient_grader_is_still_checked`, and `experiments/injection_check.py` with a real model |
+
+Mock tests can only show what the program guarantees. Whether the real model ignores the injected text is
+checked by `experiments/injection_check.py` (uses the key from `.env`, a few cents):
+
+```bash
+PYTHONPATH=src python experiments/injection_check.py
+```
+
+Results are recorded in [reports/week-15.md](reports/week-15.md).
 
 ## AI assistance
 
