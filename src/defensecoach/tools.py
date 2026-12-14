@@ -202,7 +202,6 @@ class NoArgs(Args):
 
 class GradeAnswerArgs(Args):
     topic: str = Field(min_length=2, max_length=80, description="Short topic name, e.g. 'timeout handling'")
-    question: str = Field(min_length=5, max_length=500, description="The question you asked the student")
     path: str = Field(min_length=1, description="File the question is about")
     start_line: int = Field(ge=1)
     end_line: int = Field(ge=1)
@@ -212,8 +211,9 @@ TOOLS = {
     "list_files": (ListFilesArgs, "List source files in the student's repository."),
     "read_file": (ReadFileArgs, f"Read a file with line numbers, at most {MAX_LINES} lines per call."),
     "search_code": (SearchCodeArgs, "Find lines that contain a text in the repository."),
-    "run_tests": (NoArgs, "Run the repository's tests and get passed/failed counts. "
-                          "Use it to check what the student says about tests."),
+    "run_tests": (NoArgs, "Run the repository's tests and get passed/failed counts. Call it every time the "
+                          "student says anything about their tests (they pass, they fail, there are none): "
+                          "never accept such a claim without running the tests."),
     "get_progress": (NoArgs, "Get the student's results from earlier sessions by topic."),
     "grade_answer": (GradeAnswerArgs, "Grade the student's last message as an answer to your question, "
                                       "against the given lines of code. Call it right after the student "

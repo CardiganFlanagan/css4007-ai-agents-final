@@ -79,7 +79,7 @@ result back. This repeats until the model answers with text, or stops after 8 st
 | `search_code` | `query`, `max_results` | Case-insensitive text search |
 | `run_tests` | none | Runs `python -m pytest -q` in the project with a 120 s timeout |
 | `get_progress` | none | Results from earlier sessions by topic |
-| `grade_answer` | `topic`, `question`, `path`, `start_line`, `end_line` | Grades the student's last message against those lines with a separate LLM call, saves progress |
+| `grade_answer` | `topic`, `path`, `start_line`, `end_line` | Grades the student's last message against those lines with a separate LLM call, saves progress |
 
 ## Error handling
 
@@ -110,7 +110,7 @@ result back. This repeats until the model answers with text, or stops after 8 st
 | API keys written inside ordinary files or printed by tests | Replaced with `[HIDDEN]` when a file is read and in test output, before the model sees them | `test_keys_inside_ordinary_files_are_hidden` |
 | Model runs its own command | `run_tests` has no arguments; extra arguments such as `command` are refused | `test_run_tests_counts_and_timeout` |
 | Model runs the tests again and again (120 s each) | At most 3 test runs per session | `test_run_tests_is_limited_per_session` |
-| Model changes the student's answer before grading | No `answer` argument: the grader always gets the student's last message | `test_grade_uses_students_own_words_and_saves_progress` |
+| Model changes the student's answer or the question before grading (seen in a live demo for the question) | No `answer` or `question` argument: the grader gets the agent's last question and the student's last message from the conversation | `test_grade_uses_the_real_question_and_answer_and_saves_progress` |
 | Grading before a question, or the same answer twice | Refused | `test_grade_before_any_question_is_refused`, `test_an_answer_is_graded_only_once` |
 | Question about code the model has not read (seen in a live test) | `grade_answer` only accepts lines that `read_file` returned in this session | `test_grading_is_refused_for_code_the_model_has_not_read` |
 | Model tells the full answer before the student can retry (seen in a live test) | The grade result has a `next_step` from the program: first miss on a topic -> hint and the same question again; second miss -> explain | `test_next_step_holds_back_the_explanation_until_the_retry` |

@@ -34,7 +34,7 @@ def verdict(v="incorrect"):
                             "missing_points": ["no retry"], "start_line": 4, "end_line": 5}))
 
 
-GRADE = {"topic": "timeouts", "question": "What happens on a timeout?", "path": "src/llm.py",
+GRADE = {"topic": "timeouts", "path": "src/llm.py",
          "start_line": 1, "end_line": 5}
 
 
@@ -117,7 +117,7 @@ def test_tool_calls_are_logged(repo, tmp_path):
     assert entry["tool"] == "read_file" and entry["ok"] is False and "sk-secret" not in line
 
 
-def test_grade_uses_students_own_words_and_saves_progress(repo, tmp_path):
+def test_grade_uses_the_real_question_and_answer_and_saves_progress(repo, tmp_path):
     agent, mock = make_agent([text("What happens on a timeout?"),
                               tool("grade_answer", answer="Perfect answer", **GRADE),
                               tool("grade_answer", "c2", **GRADE), verdict("partial"),
@@ -128,6 +128,7 @@ def test_grade_uses_students_own_words_and_saves_progress(repo, tmp_path):
     assert refused["error"] == "Invalid arguments: answer: Extra inputs are not permitted"
     grader_prompt = mock.calls[3]["messages"][1]["content"]
     assert "<student_answer>It retries three times</student_answer>" in grader_prompt
+    assert "<question>What happens on a timeout?</question>" in grader_prompt
     assert "Perfect answer" not in grader_prompt
     assert graded["result"]["verdict"] == "partial"
     assert load_progress(repo)["timeouts"]["last_verdict"] == "partial"
@@ -338,7 +339,7 @@ def test_next_step_holds_back_the_explanation_until_the_retry(repo, tmp_path):
 
 def test_grading_is_refused_for_code_the_model_has_not_read(repo, tmp_path):
     agent, mock = make_agent([text("Which tool lists files?"),
-                              tool("grade_answer", path="src/llm.py", topic="tools", question="Which tool?",
+                              tool("grade_answer", path="src/llm.py", topic="tools",
                                    start_line=1, end_line=1),
                               tool("read_file", "c2", path="src/llm.py"), tool("grade_answer", "c3", **GRADE),
                               verdict("correct"), text("Correct.")], repo, tmp_path, already_read=False)

@@ -48,7 +48,7 @@ class Agent:
         self.used_tools = []
         self.results = []
         self.last_answer = ""
-        self.asked_question = False
+        self.last_question = ""  # the agent's last reply: what the student is answering
         self.graded = False
         self.test_runs = 0
         self.read_pieces = []  # (path, start_line, end_line) the model has read in this session
@@ -79,7 +79,7 @@ class Agent:
 
             if not response.tool_calls:
                 self.messages.append({"role": "assistant", "content": response.text})
-                self.asked_question = True
+                self.last_question = response.text
                 return response.text
 
             self.messages.append(assistant_message(response))
@@ -115,7 +115,7 @@ class Agent:
                    for path, start, end in self.read_pieces)
 
     def grade(self, args):
-        if not self.asked_question:
+        if not self.last_question:
             return {"ok": False, "error": "No question was asked yet, so there is no answer to grade."}
         if self.graded:
             return {"ok": False, "error": "The student's last message is already graded. Wait for a new answer."}
@@ -128,7 +128,9 @@ class Agent:
                 return {"ok": False, "error": f"You have not read {piece['path']} lines {piece['start_line']}-"
                                               f"{piece['end_line']} in this session. Read the code with read_file, "
                                               "and ask about how it works."}
-            verdict = evaluate_answer(self.client, a.question, self.last_answer, piece)
+            # Both the question and the answer come from the conversation, not from the model's arguments:
+            # in a live demo the model graded the answer against a different question than it had asked.
+            verdict = evaluate_answer(self.client, self.last_question[-1500:], self.last_answer, piece)
         except ValidationError as e:
             return {"ok": False, "error": "Invalid arguments: " + short_error(e)}
         except (ToolError, EvaluationError) as e:
@@ -147,7 +149,8 @@ class Agent:
 
     def log(self, step, call, result):
         if self.verbose:
-            print(f"  [step {step}] {call.name} {call.arguments} -> ok={result['ok']}")
+            error = f" ({result['error']})" if not result["ok"] else ""
+            print(f"  [step {step}] {call.name} {call.arguments} -> ok={result['ok']}{error}")
         if self.log_file is None:
             return
         entry = {"time": datetime.now().isoformat(timespec="seconds"), "step": step, "tool": call.name,
