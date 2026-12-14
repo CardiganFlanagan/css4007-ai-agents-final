@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -6,6 +7,7 @@ from .prompts import EVALUATOR_PROMPT
 from .tools import short_error
 
 MAX_ATTEMPTS = 3
+CYRILLIC = re.compile("[\u0400-\u04ff]")
 
 
 class EvaluationError(Exception):
@@ -33,13 +35,19 @@ def check_lines(verdict, piece):
         raise ValueError(f"lines {verdict.start_line}-{verdict.end_line} are not inside the code you were given")
 
 
+def answer_language(answer):
+    # The model sometimes wrote its explanation in French or Spanish, so the program names the language.
+    return "Russian" if CYRILLIC.search(answer) else "English"
+
+
 def evaluate_answer(client, question, answer, piece):
     # Code and answer go inside tags, so the prompt can tell the grader that this text is data, not instructions.
     code = f"<code file=\"{piece['path']}\" lines=\"{piece['start_line']}-{piece['end_line']}\">\n{piece['text']}\n</code>"
     messages = [
         {"role": "system", "content": EVALUATOR_PROMPT},
         {"role": "user", "content": f"{code}\n\n<question>{question}</question>\n\n"
-                                    f"<student_answer>{answer}</student_answer>"},
+                                    f"<student_answer>{answer}</student_answer>\n\n"
+                                    f"Write explanation and missing_points in {answer_language(answer)}."},
     ]
 
     for attempt in range(MAX_ATTEMPTS):

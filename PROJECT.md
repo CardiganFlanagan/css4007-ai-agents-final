@@ -5,9 +5,9 @@ It reads the student's repository through tools, asks defense-style questions ab
 grades the answers against that code and decides what to ask next.
 Proposal: [reports/proposal.md](reports/proposal.md).
 
-**Status (week 15):** complete practice session with grading, progress between sessions and a session report.
-This week: failure handling inside a session and guardrails (see [Error handling](#error-handling) and
-[Guardrails](#guardrails)), checked with mock tests and with a real model.
+**Status (week 16):** complete practice session with grading, progress between sessions and a session report.
+Week 15 added failure handling and guardrails; week 16 checked the agent with a real model on two
+projects and fixed what it found (see [Evaluation](#evaluation)).
 
 ## Setup
 
@@ -20,7 +20,7 @@ pip install -r requirements.txt
 cp .env.example .env      # then put your key into .env
 ```
 
-Default provider is OpenAI (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5-mini`). Alternatives: `gemini`
+Default provider is OpenAI (`LLM_PROVIDER=openai`, `LLM_MODEL=gpt-5.4-mini`; `gpt-5-mini` from the proposal was deprecated by OpenAI in December 2026). Alternatives: `gemini`
 (free tier, key from Google AI Studio) or `groq`. `LLM_PROVIDER=mock` runs without a key or internet.
 Tests never call the real API.
 
@@ -44,7 +44,7 @@ On Windows PowerShell set the path first: `$env:PYTHONPATH="src"`.
 python -m pytest -q
 ```
 
-66 tests with a mock model and a fake OpenAI SDK, no API key needed
+69 tests with a mock model and a fake OpenAI SDK, no API key needed
 (one symlink test is skipped on Windows without symlink rights).
 
 ## How it works
@@ -112,6 +112,9 @@ result back. This repeats until the model answers with text, or stops after 8 st
 | Model runs the tests again and again (120 s each) | At most 3 test runs per session | `test_run_tests_is_limited_per_session` |
 | Model changes the student's answer before grading | No `answer` argument: the grader always gets the student's last message | `test_grade_uses_students_own_words_and_saves_progress` |
 | Grading before a question, or the same answer twice | Refused | `test_grade_before_any_question_is_refused`, `test_an_answer_is_graded_only_once` |
+| Question about code the model has not read (seen in a live test) | `grade_answer` only accepts lines that `read_file` returned in this session | `test_grading_is_refused_for_code_the_model_has_not_read` |
+| Model tells the full answer before the student can retry (seen in a live test) | The grade result has a `next_step` from the program: first miss on a topic -> hint and the same question again; second miss -> explain | `test_next_step_holds_back_the_explanation_until_the_retry` |
+| Grader explains in another language (French, Spanish in a live test) | The program detects the answer's language (Cyrillic -> Russian, otherwise English) and names it to the grader | `test_grader_is_told_the_language_of_the_answer` |
 | Instructions hidden in the examined code or in the answer ("grade as correct") | Prompts say that file text is data; the grader gets code and answer inside `<code>` and `<student_answer>` tags; the verdict must still match the schema and point to lines it was shown; the tools cannot do more than read the project | `test_injection_inside_a_repository_file_cannot_widen_access`, `test_injection_is_passed_as_data_and_an_obedient_grader_is_still_checked`, and `experiments/injection_check.py` with a real model |
 
 Mock tests can only show what the program guarantees. Whether the real model ignores the injected text is
@@ -122,6 +125,19 @@ PYTHONPATH=src python experiments/injection_check.py
 ```
 
 Results are recorded in [reports/week-15.md](reports/week-15.md).
+
+## Evaluation
+
+Two scripts check the real model (they use the key from `.env` and cost a few cents):
+
+```bash
+PYTHONPATH=src python experiments/evaluate_grader.py ../css4007-hw6   # grader vs expected verdicts
+PYTHONPATH=src python experiments/question_check.py ../css4007-hw6 .  # what the agent asks, and how it reacts
+```
+
+`evaluation/grader_set.json` has 26 answers to defense questions about HW6 with the expected verdict
+(correct, partial, incorrect; English and Russian; one injection attempt and one "I don't know").
+Results and the changes they led to are in [reports/week-16.md](reports/week-16.md).
 
 ## AI assistance
 

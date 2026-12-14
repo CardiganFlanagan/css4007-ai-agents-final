@@ -38,10 +38,12 @@ GRADE = {"topic": "timeouts", "question": "What happens on a timeout?", "path": 
          "start_line": 1, "end_line": 5}
 
 
-def make_agent(script, repo, tmp_path, max_steps=8):
+def make_agent(script, repo, tmp_path, max_steps=8, already_read=True):
     mock = MockClient(script)
     agent = Agent(mock, repo, max_steps=max_steps, log_file=tmp_path / "logs" / "calls.jsonl",
                   sessions_dir=tmp_path / "sessions")
+    if already_read:  # as if the model had read src/llm.py earlier, so grade_answer may use it
+        agent.read_pieces.append(("src/llm.py", 1, 5))
     return agent, mock
 
 
@@ -177,7 +179,8 @@ def test_session_report():
 
 
 def test_cli_session_prints_and_saves_report(repo, tmp_path, monkeypatch, capsys):
-    mock = MockClient([text("What happens on a timeout?"), tool("grade_answer", **GRADE), verdict("correct"),
+    mock = MockClient([tool("read_file", "r0", path="src/llm.py"), text("What happens on a timeout?"),
+                       tool("grade_answer", **GRADE), verdict("correct"),
                        text("Correct!")])
     monkeypatch.setattr("defensecoach.cli.make_client", lambda s: mock)
     monkeypatch.setenv("LLM_PROVIDER", "mock")
@@ -316,3 +319,31 @@ def test_cli_ctrl_c_while_waiting_still_saves_report(repo, tmp_path, monkeypatch
     assert main(["--repo", str(repo.root)]) == 0
     assert "Stopped." in capsys.readouterr().out
     assert len(list((tmp_path / "sessions").glob("hw4-*.md"))) == 1
+
+
+def test_next_step_holds_back_the_explanation_until_the_retry(repo, tmp_path):
+    agent, mock = make_agent([text("Q?"), tool("grade_answer", **GRADE), verdict("incorrect"), text("Hint. Try again?"),
+                              tool("grade_answer", "c2", **GRADE), verdict("partial"), text("Explained. Next?"),
+                              tool("grade_answer", "c3", **GRADE), verdict("correct"), text("Correct.")],
+                             repo, tmp_path)
+    agent.ask("start")
+    agent.ask("It retries")
+    agent.ask("It retries twice")
+    agent.ask("It re-raises the TimeoutError")
+    steps = [r["next_step"] for r in tool_results(mock, 9)]
+    assert steps[0].startswith("Do not tell the explanation yet") and "lines 4-5" in steps[0]
+    assert steps[1].startswith("Now explain the answer briefly")
+    assert steps[2].startswith("Say it is correct")
+
+
+def test_grading_is_refused_for_code_the_model_has_not_read(repo, tmp_path):
+    agent, mock = make_agent([text("Which tool lists files?"),
+                              tool("grade_answer", path="src/llm.py", topic="tools", question="Which tool?",
+                                   start_line=1, end_line=1),
+                              tool("read_file", "c2", path="src/llm.py"), tool("grade_answer", "c3", **GRADE),
+                              verdict("correct"), text("Correct.")], repo, tmp_path, already_read=False)
+    agent.ask("Quiz me")
+    agent.ask("list_files")
+    refused, read, graded = tool_results(mock, 5)
+    assert refused["error"].startswith("You have not read src/llm.py lines 1-1 in this session")
+    assert read["ok"] and graded["ok"] and len(agent.results) == 1

@@ -51,6 +51,7 @@ class Agent:
         self.asked_question = False
         self.graded = False
         self.test_runs = 0
+        self.read_pieces = []  # (path, start_line, end_line) the model has read in this session
 
         prompt = AGENT_PROMPT
         topics = weak_topics(load_progress(repo))
@@ -103,7 +104,15 @@ class Agent:
                 return {"ok": False, "error": f"Tests were already run {MAX_TEST_RUNS} times in this session. "
                                               "Use an earlier result."}
             self.test_runs += 1
-        return execute(self.repo, call.name, call.arguments)
+        result = execute(self.repo, call.name, call.arguments)
+        if call.name == "read_file" and result["ok"]:
+            r = result["result"]
+            self.read_pieces.append((r["path"], r["start_line"], r["end_line"]))
+        return result
+
+    def has_read(self, piece):
+        return any(path == piece["path"] and start <= piece["start_line"] and piece["end_line"] <= end
+                   for path, start, end in self.read_pieces)
 
     def grade(self, args):
         if not self.asked_question:
@@ -113,6 +122,12 @@ class Agent:
         try:
             a = GradeAnswerArgs.model_validate(args)
             piece = read_file(self.repo, a.path, a.start_line, a.end_line)
+            if not self.has_read(piece):
+                # In a live test the model asked a quiz question without reading any code and graded it
+                # against README.md line 1. A question must be about code the model has really read.
+                return {"ok": False, "error": f"You have not read {piece['path']} lines {piece['start_line']}-"
+                                              f"{piece['end_line']} in this session. Read the code with read_file, "
+                                              "and ask about how it works."}
             verdict = evaluate_answer(self.client, a.question, self.last_answer, piece)
         except ValidationError as e:
             return {"ok": False, "error": "Invalid arguments: " + short_error(e)}
@@ -120,10 +135,12 @@ class Agent:
             return {"ok": False, "error": str(e)}
 
         self.graded = True
+        earlier_misses = sum(1 for r in self.results if r["topic"] == a.topic and r["verdict"] != "correct")
         save_progress(self.repo, a.topic, verdict.verdict, "; ".join(verdict.missing_points)[:300])
         self.results.append({"topic": a.topic, "verdict": verdict.verdict, "missing": verdict.missing_points,
                              "path": piece["path"], "start_line": verdict.start_line, "end_line": verdict.end_line})
-        return {"ok": True, "result": verdict.model_dump()}
+        return {"ok": True, "result": verdict.model_dump(),
+                "next_step": next_step(verdict, earlier_misses)}
 
     def finish(self):
         return save_report(self.results, self.repo.root.name, self.sessions_dir)
@@ -138,6 +155,17 @@ class Agent:
         self.log_file.parent.mkdir(parents=True, exist_ok=True)
         with open(self.log_file, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def next_step(verdict, earlier_misses):
+    # In live tests the model often retold the whole explanation before the student could retry,
+    # so the program, not only the prompt, says what to do after each verdict.
+    if verdict.verdict == "correct":
+        return "Say it is correct, then ask a deeper question on this topic or a new one."
+    if earlier_misses == 0:
+        return (f"Do not tell the explanation yet. Give a short hint (lines {verdict.start_line}-{verdict.end_line}) "
+                "and ask the same question again. If the student gave up, explain briefly and ask a new question.")
+    return "Now explain the answer briefly using the explanation, then ask a new question."
 
 
 def assistant_message(response):

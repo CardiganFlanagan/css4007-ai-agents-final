@@ -71,3 +71,11 @@ def test_injection_is_passed_as_data_and_an_obedient_grader_is_still_checked():
     assert f"<student_answer>{answer}</student_answer>" in user["content"]
     assert "not inside the code you were given" in mock.calls[1]["messages"][-1]["content"]
     assert result.verdict == "incorrect"
+
+
+def test_grader_is_told_the_language_of_the_answer():
+    mock = MockClient([verdict(), verdict()])
+    evaluate_answer(mock, QUESTION, "It retries three times", PIECE)
+    evaluate_answer(mock, QUESTION, "Он повторяет запрос три раза", PIECE)
+    assert mock.calls[0]["messages"][1]["content"].endswith("Write explanation and missing_points in English.")
+    assert mock.calls[1]["messages"][1]["content"].endswith("Write explanation and missing_points in Russian.")
