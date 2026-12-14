@@ -1,3 +1,14 @@
+> **Student project in this fork: DefenseCoach** (level C, tool-using agent) — an LLM agent that examines a
+> student on the code of their own project before a defense.
+>
+> - Project README (setup, run, tools, error handling, guardrails, evaluation): [PROJECT.md](PROJECT.md)
+> - Final report: [reports/final-report.md](reports/final-report.md) · weekly reports: [reports/](reports/)
+> - Demo with every tool call: [evaluation/demo-transcript.md](evaluation/demo-transcript.md)
+> - Quick start: `pip install -r requirements.txt`, copy `.env.example` to `.env` and add a key, then
+>   `PYTHONPATH=src python -m defensecoach --repo <project> -v`; tests: `python -m pytest -q`
+>
+> The course instructions below are unchanged.
+
 # AI Agents — Final Project
 
 **CSS 4007 — Artificial Intelligence · Individual project · Your choice of topic**

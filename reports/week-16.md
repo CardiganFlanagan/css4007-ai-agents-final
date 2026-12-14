@@ -15,6 +15,13 @@ What I did:
 - **Live sessions.** 12 sessions were answered by hand (correct, partial, wrong answers and giving up); 10 more came from `question_check.py`.
 - **Four problems found and fixed** (details below). Each fix has a test: 66 → 69 tests, and all pass (1 symlink test is skipped on Windows).
 
+Preparing for the defense, I also ran a full demo through the CLI (`evaluation/demo-transcript.md`). It found two more problems, both fixed:
+
+- When I said "All my tests pass", the agent agreed without calling `run_tests`. The `run_tests` description and the prompt now say to never accept a claim about tests without running them; in the next demo it called `run_tests` on both projects ("no tests in this repository" for HW6, "68 passed, 1 skipped" for this project).
+- The agent graded my answer against a different question than the one it had asked, because the question came from the tool arguments. Now `grade_answer` has no `question` argument: the program takes the agent's last question from the conversation, the same way it already took my answer.
+
+I also wrote the final report and added a short project header to `README.md`.
+
 ## Test Results
 
 **Grader on the labelled set** (`gpt-5.4-mini`):
